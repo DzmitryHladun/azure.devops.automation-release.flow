@@ -1,0 +1,55 @@
+{
+  "train": {
+    "branchName": "release/{train}-Sprint-{sprint}.{sprintWeek}",
+    "trainPattern": "\\d{4}\\.\\d{2}",
+    "trainOffsetWeeks": 1,
+    "sprint": { "anchorDate": "2026-01-05", "anchorNumber": 1, "lengthWeeks": 2 }
+  },
+  "repositories": [
+    { "name": "Web", "integrationBranch": "develop", "releaseSourceBranch": "main" },
+    { "name": "Api", "integrationBranch": "develop", "releaseSourceBranch": "main" }
+  ],
+  "releaseBranch": {
+    "schedule": {
+      "dayOfWeek": "Thursday",
+      "time": "15:00",
+      "timeZone": "GMT Standard Time",
+      "intervalWeeks": 1,
+      "catchUpHours": 24
+    }
+  },
+  "cherryPick": {
+    "requestTag": "cherry-pick",
+    "requestTrainTag": "cherry-pick:{train}",
+    "doneTag": "cherry-picked:{train}",
+    "failedTag": "cherry-pick-failed:{train}",
+    "generatedBranch": "cherry-pick/{pr}-on-{train}",
+    "lookbackDays": 30,
+    "addAuthorAsReviewer": true,
+    "autoComplete": false
+  },
+  "releaseManifest": {
+    "trainAutoDetect": "newestBranch",
+    "releaseLookbackDays": 30,
+    "tagFormat": "{prefix}.{train}.{n}",
+    "gateEnvironmentPattern": "(?i)pre.?prod",
+    "ignoreEnvironmentPattern": "(?i)staging|test",
+    "targets": {
+      "current":  { "dashboardId": "00000000-0000-0000-0000-000000000000", "widgetId": "00000000-0000-0000-0000-000000000001" },
+      "previous": { "dashboardId": "00000000-0000-0000-0000-000000000000", "widgetId": "00000000-0000-0000-0000-000000000002" }
+    },
+    "titleFormat": "Release {0}. Last update {1} UTC",
+    "showCherryPicks": true,
+    "components": [
+      { "name": "Web", "kind": "branch", "repo": "Web" },
+      { "name": "Api", "kind": "branch", "repo": "Api" },
+      { "name": "Mobile", "kind": "tag", "repo": "Mobile", "tagFormat": "v{train}.{n}" },
+
+      { "name": "Workers", "kind": "group", "children": [
+        { "name": "Billing", "kind": "tag", "repo": "Workers", "tagPrefix": "billing" },
+        { "name": "Email", "kind": "tag", "repo": "Workers", "tagPrefix": "email" },
+        { "name": "Search", "kind": "tag", "repo": "Workers", "tagPrefix": "search", "enabled": false }
+      ] }
+    ]
+  }
+}

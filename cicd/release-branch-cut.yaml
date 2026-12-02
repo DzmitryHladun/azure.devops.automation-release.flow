@@ -1,0 +1,74 @@
+# Cuts release branches in the repos listed in a config file, when the config's schedule says a
+# cut is due. The cut day, time and time zone live in the config, not here: this pipeline only
+# has to run often enough to notice, and a run before the cut or after the branch exists
+# changes nothing.
+#
+# Everything organization-specific - repos, naming, schedule - comes from the config file in
+# `configPath`. The organization and project default to the ones this pipeline runs in.
+#
+# No schedule here: the default config is a placeholder. For a real instance, copy this file,
+# set configPath's default to your config and add a polling schedule, for example
+#
+#   schedules:
+#     - cron: "0 * * * Mon-Fri"
+#       displayName: Hourly cut check on weekdays
+#       branches:
+#         include:
+#           - main
+#       always: true
+#
+# The poll only has to run more often than the config's releaseBranch.schedule.catchUpHours.
+#
+# Structure note: the explicit trigger / no-inline-secrets conventions are carried over from the
+# DevOps repo's .claude/rules/pipelines.md. Its deployment stage ladder and approval gates do
+# not apply - this pipeline deploys nothing and touches no environment - so it runs one stage.
+
+trigger:
+  - none
+
+pr:
+  - none
+
+parameters:
+  - name: configPath
+    displayName: 'Config file, relative to the repo root'
+    type: string
+    default: 'configs/example.json'
+
+  # Cuts a missing branch even when the cut is older than releaseBranch.schedule.catchUpHours.
+  - name: force
+    displayName: 'Cut even if the catch-up window has passed'
+    type: boolean
+    default: false
+
+variables:
+  - name: scriptPath
+    value: 'release-branch/New-ReleaseBranch.ps1'
+
+stages:
+  - stage: Cut
+    displayName: Cut
+
+    jobs:
+      - job: CutReleaseBranches
+        displayName: "Create any release branch that is due"
+        pool:
+          vmImage: "ubuntu-latest"
+        steps:
+          - checkout: self
+            displayName: "Check out the automation repository"
+
+          - task: PowerShell@2
+            displayName: "Cut release branches"
+            inputs:
+              filePath: '$(Build.SourcesDirectory)/$(scriptPath)'
+              ${{ if eq(parameters.force, true) }}:
+                arguments: "-ConfigPath '$(Build.SourcesDirectory)/${{ parameters.configPath }}' -Force"
+              ${{ else }}:
+                arguments: "-ConfigPath '$(Build.SourcesDirectory)/${{ parameters.configPath }}'"
+              pwsh: true
+              workingDirectory: '$(Build.SourcesDirectory)'
+            env:
+              # The build identity's own OAuth token. It needs Read and Create branch on every
+              # configured repo - there is no secret to store.
+              SYSTEM_ACCESSTOKEN: $(System.AccessToken)

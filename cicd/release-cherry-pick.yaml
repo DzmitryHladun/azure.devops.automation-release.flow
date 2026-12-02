@@ -1,0 +1,73 @@
+# Cherry-picks merged pull requests that carry a cherry-pick request tag into the release branch,
+# through cherry-pick pull requests. QA adds the tag once a change is verified on the test
+# environment; this pipeline only has to run often enough to notice, and a run with nothing
+# tagged changes nothing.
+#
+# Everything organization-specific - repos, train naming, tag names - comes from the shared
+# instance config in `configPath`. The organization and project default to the ones this
+# pipeline runs in.
+#
+# No schedule here: the default config is a placeholder. For a real instance, copy this file,
+# set configPath's default to your config and add a polling schedule, for example
+#
+#   schedules:
+#     - cron: "*/15 7-18 * * Mon-Fri"
+#       displayName: Cherry-pick check every 15 minutes on weekdays
+#       branches:
+#         include:
+#           - main
+#       always: true
+#
+# A run that opened a cherry-pick PR tags itself `release-flow-changed`, so the release manifest
+# pipeline can trigger on it - see release-manifest/README.md.
+#
+# Structure note: the explicit trigger / no-inline-secrets conventions are carried over from the
+# DevOps repo's .claude/rules/pipelines.md. Its deployment stage ladder and approval gates do
+# not apply - this pipeline deploys nothing and touches no environment - so it runs one stage.
+
+trigger:
+  - none
+
+pr:
+  - none
+
+parameters:
+  - name: configPath
+    displayName: 'Config file, relative to the repo root'
+    type: string
+    default: 'configs/example.json'
+
+  # 0 = scan every configured repo for tagged PRs.
+  - name: pullRequestId
+    displayName: 'Process one pull request only (0 = all)'
+    type: number
+    default: 0
+
+variables:
+  - name: scriptPath
+    value: 'release-cherry-pick/Invoke-ReleaseCherryPick.ps1'
+
+stages:
+  - stage: CherryPick
+    displayName: Cherry-pick
+
+    jobs:
+      - job: CherryPickTaggedPullRequests
+        displayName: "Cherry-pick tagged pull requests into the release branch"
+        pool:
+          vmImage: "ubuntu-latest"
+        steps:
+          - checkout: self
+            displayName: "Check out the automation repository"
+
+          - task: PowerShell@2
+            displayName: "Cherry-pick tagged pull requests"
+            inputs:
+              filePath: '$(Build.SourcesDirectory)/$(scriptPath)'
+              arguments: "-ConfigPath '$(Build.SourcesDirectory)/${{ parameters.configPath }}' -PullRequestId ${{ parameters.pullRequestId }}"
+              pwsh: true
+              workingDirectory: '$(Build.SourcesDirectory)'
+            env:
+              # The build identity's own OAuth token. It needs Read, Create branch and Contribute
+              # to pull requests on every configured repo - there is no secret to store.
+              SYSTEM_ACCESSTOKEN: $(System.AccessToken)

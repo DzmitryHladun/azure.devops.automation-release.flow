@@ -1,0 +1,157 @@
+# Regenerates a "components being released" manifest and writes it straight into a dashboard
+# Markdown widget. Nothing is committed: the dashboard is updated through the Dashboards REST
+# API, and each run's manifest is kept as a build artifact instead of as a commit, so the repo
+# does not collect a commit per refresh.
+#
+# Everything organization-specific - repos, environments, dashboard and widget ids - comes from
+# the config file in `configPath`. The organization and project default to the ones this
+# pipeline runs in, so a config only names them to read a different one.
+#
+# The widgets must stay in inline markdown mode. If one is ever pointed at a file in a repo, its
+# settings stop being the markdown and the Publish stage will have nothing to update.
+#
+# Structure note: the multi-stage shape and the explicit trigger / schedule-rationale / no-inline-
+# secrets conventions are carried over from the DevOps repo's .claude/rules/pipelines.md, which
+# does not exist here. That rule's full stage ladder (Validate -> Build -> Test -> DeployTest ->
+# DeployPreProd -> DeployProd) and its mandatory approval gates describe a deployment pipeline;
+# this one deploys nothing and touches no environment, so it runs Generate and Publish only and
+# declares no ADO environments.
+
+trigger:
+  - none
+
+pr:
+  - none
+
+# No schedule: the default config is a placeholder, so each run is started by hand with a real
+# configPath.
+
+parameters:
+  - name: configPath
+    displayName: 'Config file, relative to the repo root'
+    type: string
+    default: 'configs/example.json'
+
+  - name: train
+    displayName: 'Release train (auto = detect from release branches)'
+    type: string
+    default: auto
+
+  # Off for a config with no targets.previous widget.
+  - name: previous
+    displayName: 'Also refresh the previous-train widget'
+    type: boolean
+    default: true
+
+  # Blank means "use the target in the config". Override to aim a single run at a different
+  # dashboard without editing config.
+  - name: dashboardId
+    displayName: 'Dashboard id (blank = config)'
+    type: string
+    default: ''
+
+variables:
+  - name: scriptPath
+    value: 'release-manifest/New-ReleaseManifest.ps1'
+  - name: manifestPath
+    value: 'release-manifest/release-components.md'
+  - name: previousManifestPath
+    value: 'release-manifest/release-components-previous.md'
+  - name: artifactName
+    value: 'release-manifest'
+  - name: previousArtifactName
+    value: 'release-manifest-previous'
+
+stages:
+  - stage: Generate
+    displayName: Generate
+
+    jobs:
+      - job: GenerateManifest
+        displayName: "Resolve every component and write the manifest"
+        pool:
+          vmImage: "ubuntu-latest"
+        steps:
+          - checkout: self
+            displayName: "Check out the automation repository"
+
+          - task: PowerShell@2
+            displayName: "Generate the release manifest"
+            inputs:
+              filePath: '$(Build.SourcesDirectory)/$(scriptPath)'
+              arguments: "-ConfigPath '$(Build.SourcesDirectory)/${{ parameters.configPath }}' -Train '${{ parameters.train }}'"
+              pwsh: true
+              workingDirectory: '$(Build.SourcesDirectory)'
+            env:
+              # The build identity's own OAuth token. It needs read access to Code, Build and
+              # Release - there is no secret to store, so nothing goes in a variable group.
+              SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+
+          - publish: '$(Build.SourcesDirectory)/$(manifestPath)'
+            artifact: '$(artifactName)'
+            displayName: "Publish the manifest as a build artifact"
+
+          # The previous train is always auto-detected, so pinning `train` above only pins the
+          # current one.
+          - ${{ if eq(parameters.previous, true) }}:
+            - task: PowerShell@2
+              displayName: "Generate the previous release manifest"
+              inputs:
+                filePath: '$(Build.SourcesDirectory)/$(scriptPath)'
+                arguments: "-ConfigPath '$(Build.SourcesDirectory)/${{ parameters.configPath }}' -Train auto -Target previous"
+                pwsh: true
+                workingDirectory: '$(Build.SourcesDirectory)'
+              env:
+                SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+
+            # Nothing is committed, so these artifacts are the only record of what each run made.
+            - publish: '$(Build.SourcesDirectory)/$(previousManifestPath)'
+              artifact: '$(previousArtifactName)'
+              displayName: "Publish the previous manifest as a build artifact"
+
+  - stage: Publish
+    displayName: Publish
+    dependsOn: Generate
+    condition: succeeded()
+
+    jobs:
+      - job: PublishToDashboard
+        displayName: "Write the manifest into the dashboard widget"
+        pool:
+          vmImage: "ubuntu-latest"
+        steps:
+          - checkout: self
+            displayName: "Check out the automation repository"
+
+          - download: current
+            artifact: '$(artifactName)'
+            displayName: "Download the generated manifest"
+
+          # Publishes each artifact byte for byte rather than resolving again, so a widget shows
+          # exactly what the Generate stage produced and archived. -Target picks which of the
+          # config's targets each one goes to.
+          - task: PowerShell@2
+            displayName: "Update the current release widget"
+            inputs:
+              filePath: '$(Build.SourcesDirectory)/$(scriptPath)'
+              arguments: "-ConfigPath '$(Build.SourcesDirectory)/${{ parameters.configPath }}' -PublishFile '$(Pipeline.Workspace)/$(artifactName)/release-components.md' -Target current -DashboardId '${{ parameters.dashboardId }}'"
+              pwsh: true
+              workingDirectory: '$(Build.SourcesDirectory)'
+            env:
+              # Additionally needs permission to edit the dashboard that owns the widgets.
+              SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+
+          - ${{ if eq(parameters.previous, true) }}:
+            - download: current
+              artifact: '$(previousArtifactName)'
+              displayName: "Download the previous manifest"
+
+            - task: PowerShell@2
+              displayName: "Update the previous release widget"
+              inputs:
+                filePath: '$(Build.SourcesDirectory)/$(scriptPath)'
+                arguments: "-ConfigPath '$(Build.SourcesDirectory)/${{ parameters.configPath }}' -PublishFile '$(Pipeline.Workspace)/$(previousArtifactName)/release-components-previous.md' -Target previous -DashboardId '${{ parameters.dashboardId }}'"
+                pwsh: true
+                workingDirectory: '$(Build.SourcesDirectory)'
+              env:
+                SYSTEM_ACCESSTOKEN: $(System.AccessToken)
